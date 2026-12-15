@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Halo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --ink:#0f0d24; --deep:#181540; --dust:#2b2663; --mist:#b9b4e6; --glow:#ff8fb1; --ion:#7b6dff; --text:#ece9ff;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--ink);color:var(--text);font-family:var(--sans);display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--glow);outline-offset:2px}
+
+.bar{display:flex;gap:6px;align-items:center;padding:8px 10px;background:var(--deep);border-bottom:1px solid var(--dust)}
+.bar button{width:34px;height:34px;border-radius:8px;font-size:18px;color:var(--mist)}
+.bar button:hover:not(:disabled){background:var(--dust);color:var(--text)}
+.bar button:disabled{opacity:.35;cursor:default}
+#omni{flex:1;display:flex}
+#q{flex:1;min-width:0;height:36px;border-radius:18px;border:1px solid var(--dust);background:var(--ink);color:var(--text);padding:0 16px;font:inherit}
+#q:focus{border-color:var(--ion);outline:none}
+#progress{height:2px;background:linear-gradient(90deg,var(--ion),var(--glow));transform-origin:left;transform:scaleX(0);transition:transform .4s}
+#progress.on{transform:scaleX(.7);transition:transform 6s cubic-bezier(.1,.8,.2,1)}
+
+main{flex:1;position:relative;min-height:0}
+section,iframe{position:absolute;inset:0;width:100%;height:100%}
+[hidden]{display:none!important}
+iframe{border:0;background:#fff}
+
+#home{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;
+  background:
+   radial-gradient(60% 55% at 28% 38%,rgba(123,109,255,.38),transparent 70%),
+   radial-gradient(50% 45% at 72% 62%,rgba(255,143,177,.26),transparent 70%),
+   radial-gradient(80% 70% at 50% 100%,rgba(43,38,99,.9),transparent 75%),var(--ink)}
+#home h1{font-family:var(--serif);font-weight:400;font-size:clamp(56px,12vw,112px);letter-spacing:-.02em;margin:0 0 6px}
+#home p{color:var(--mist);margin:0 0 28px;max-width:34ch}
+#hform{width:min(620px,100%);display:flex}
+#hq{flex:1;height:54px;border-radius:27px;border:1px solid var(--dust);background:rgba(15,13,36,.7);color:var(--text);padding:0 24px;font:inherit;font-size:17px;backdrop-filter:blur(6px)}
+#hq:focus{border-color:var(--glow);outline:none}
+
+#results{overflow:auto;padding:20px 16px 60px}
+.list{max-width:720px;margin:0 auto}
+.hit{display:block;width:100%;text-align:left;padding:14px 4px;border-bottom:1px solid var(--dust)}
+.hit .host{font-size:13px;color:var(--mist);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hit .t{font-family:var(--serif);font-size:20px;color:#cfc8ff;margin:2px 0 4px}
+.hit:hover .t{color:var(--glow);text-decoration:underline}
+.hit .s{color:#d6d2f2;font-size:15px;line-height:1.5;max-width:68ch}
+.note{max-width:720px;margin:40px auto;color:var(--mist)}
+@media (prefers-reduced-motion:reduce){#progress,#progress.on{transition:none}}
+</style>
+</head>
+<body>
+<header class="bar">
+  <button id="back" title="Back" aria-label="Back" disabled>&#8249;</button>
+  <button id="fwd" title="Forward" aria-label="Forward" disabled>&#8250;</button>
+  <button id="reload" title="Reload" aria-label="Reload">&#8635;</button>
+  <button id="homeBtn" title="Home" aria-label="Home">&#8962;</button>
+  <form id="omni" autocomplete="off"><input id="q" type="text" placeholder="Search or enter a web address" aria-label="Search or enter a web address"></form>
+</header>
+<div id="progress"></div>
+<main>
+  <section id="home">
+    <h1>Halo</h1>
+    <p>Search and browse without leaving this page.</p>
+    <form id="hform" autocomplete="off"><input id="hq" type="text" placeholder="Search the web" aria-label="Search the web" autofocus></form>
+  </section>
+  <section id="results" hidden></section>
+  <!-- No allow-popups: pages cannot open new tabs or windows. -->
+  <iframe id="view" hidden title="Page" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads"></iframe>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const home=$('#home'), results=$('#results'), view=$('#view'), omni=$('#q'), prog=$('#progress');
+const stack=[]; let idx=-1, programmatic=false;
+const esc = s => String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function setView(v){ home.hidden=v!=='home'; results.hidden=v!=='results'; view.hidden=v!=='page'; }
+function buttons(){ $('#back').disabled = idx<=0; $('#fwd').disabled = idx>=stack.length-1; }
+function loading(on){ prog.classList.toggle('on',on); if(!on){prog.style.transform='scaleX(1)'; setTimeout(()=>{prog.style.transform='';},250);} }
+
+function looksLikeUrl(s){ return /^https?:\/\//i.test(s) || /^[^\s\/]+\.[a-z]{2,}(\/\S*)?$/i.test(s); }
+function submit(text){
+  text=text.trim(); if(!text) return;
+  if(looksLikeUrl(text)) go({t:'p',u:/^https?:/i.test(text)?text:'https://'+text});
+  else go({t:'s',q:text});
+}
+function go(entry){ stack.splice(idx+1); stack.push(entry); idx++; render(entry); }
+
+async function render(e){
+  buttons();
+  if(e.t==='h'){ setView('home'); omni.value=''; document.title='Halo'; $('#hq').focus(); return; }
+  if(e.t==='s'){
+    setView('results'); omni.value=e.q; document.title=e.q+' – Halo';
+    if(!e.html){
+      results.innerHTML='<p class="note">Searching…</p>'; loading(true);
+      try{
+        const r=await fetch('/api/search?q='+encodeURIComponent(e.q)); const j=await r.json();
+        if(j.error) throw new Error(j.error);
+        e.html='<div class="list">'+j.results.map(x=>{
+          let host=''; try{host=new URL(x.url).hostname.replace(/^www\./,'')}catch{}
+          return `<button class="hit" data-u="${esc(x.url)}"><div class="host">${esc(host)}</div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.snippet)}</div></button>`;
+        }).join('')+'</div>';
+      }catch(err){ e.html='<p class="note">'+esc(err.message)+'</p>'; }
+      loading(false);
+    }
+    if(stack[idx]===e) results.innerHTML=e.html;
+    return;
+  }
+  setView('page'); omni.value=e.u; programmatic=true; loading(true);
+  view.src='/go?u='+encodeURIComponent(e.u);
+}
+
+view.addEventListener('load',()=>loading(false));
+addEventListener('message',ev=>{
+  if(ev.source!==view.contentWindow || !ev.data || !ev.data.pxNav) return;
+  const url=ev.data.pxNav, cur=stack[idx];
+  if(programmatic){ programmatic=false; if(cur) cur.u=url; }
+  else if(!(cur && cur.t==='p' && cur.u===url)){ stack.splice(idx+1); stack.push({t:'p',u:url}); idx++; }
+  omni.value=url; if(ev.data.title) document.title=ev.data.title; buttons();
+});
+
+results.addEventListener('click',e=>{ const b=e.target.closest('.hit'); if(b) go({t:'p',u:b.dataset.u}); });
+$('#omni').addEventListener('submit',e=>{ e.preventDefault(); submit(omni.value); });
+$('#hform').addEventListener('submit',e=>{ e.preventDefault(); submit($('#hq').value); });
+$('#back').onclick=()=>{ if(idx>0){ idx--; render(stack[idx]); } };
+$('#fwd').onclick=()=>{ if(idx<stack.length-1){ idx++; render(stack[idx]); } };
+$('#reload').onclick=()=>{ const e=stack[idx]; if(!e) return; if(e.t==='s') e.html=null; render(e); };
+$('#homeBtn').onclick=()=>go({t:'h'});
+
+stack.push({t:'h'}); idx=0; buttons();
+</script>
+</body>
+</html>
