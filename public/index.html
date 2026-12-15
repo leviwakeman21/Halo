@@ -1,1 +1,253 @@
 
+
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Halo Search</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{margin:0;background:#100e20;color:#eeeaff;font-family:system-ui,sans-serif;min-height:100vh}
+
+header{padding:16px;text-align:center;border-bottom:1px solid #332c58}
+
+h1{font-size:48px;font-weight:400;letter-spacing:4px;margin:35px 0 5px}
+
+p{color:#bcb5db}
+
+main{max-width:850px;margin:8vh auto;padding:20px;text-align:center}
+
+form{display:flex;gap:8px;max-width:650px;margin:25px auto}
+
+input{flex:1;min-width:0;padding:16px;border-radius:30px;border:1px solid #554b85;background:#1d1936;color:white;font-size:16px}
+
+button{border:0;border-radius:25px;padding:0 23px;background:#8875ff;color:white;font-weight:700;cursor:pointer}
+
+button:disabled{opacity:.5}
+
+#results{margin:30px auto;text-align:left}
+
+.result{display:block;width:100%;text-align:left;background:#1b1832;border:1px solid #38305c;border-radius:12px;padding:16px;margin:12px 0;color:white}
+
+.result h3{color:#bcb0ff;margin:5px 0}
+
+.result p{margin:5px 0;line-height:1.5}
+
+.result small{color:#aaa1cf}
+
+#browser{width:100%;height:70vh;border:1px solid #554b85;border-radius:12px;background:white}
+
+#status{color:#c4baff}
+
+.hidden{display:none}
+
+</style>
+
+</head>
+
+<body>
+
+<header>HALO</header>
+
+<main>
+
+<h1>Halo</h1>
+
+<p>Search the web. Browse in one place.</p>
+
+<form id="searchForm">
+
+<input id="query" placeholder="Search anything or enter a website..." autocomplete="off" required>
+
+<button id="searchButton">Search</button>
+
+</form>
+
+<div id="status">Ready when you are.</div>
+
+<div id="results"></div>
+
+<div id="browserArea" class="hidden">
+
+<button id="backButton" type="button">← Back to results</button>
+
+<p id="currentUrl"></p>
+
+<iframe id="browser" title="Halo browser" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads"></iframe>
+
+</div>
+
+</main>
+
+<script>
+
+const form=document.getElementById('searchForm');
+
+const input=document.getElementById('query');
+
+const results=document.getElementById('results');
+
+const status=document.getElementById('status');
+
+const searchButton=document.getElementById('searchButton');
+
+const browserArea=document.getElementById('browserArea');
+
+const browser=document.getElementById('browser');
+
+let requestNumber=0;
+
+function safe(value){
+
+ return String(value??'').replace(/[&<>"']/g,c=>({
+
+ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+
+ })[c]);
+
+}
+
+function openPage(url){
+
+ try{
+
+  const parsed=new URL(url);
+
+  if(!['http:','https:'].includes(parsed.protocol))throw Error();
+
+  document.getElementById('currentUrl').textContent=parsed.hostname;
+
+  results.classList.add('hidden');
+
+  browserArea.classList.remove('hidden');
+
+  status.textContent='Opening page...';
+
+  browser.src='/go?u='+encodeURIComponent(parsed.href);
+
+ }catch{
+
+  status.textContent='That address is not valid.';
+
+ }
+
+}
+
+form.addEventListener('submit',async event=>{
+
+ event.preventDefault();
+
+ const q=input.value.trim();
+
+ if(!q)return;
+
+ const id=++requestNumber;
+
+ browserArea.classList.add('hidden');
+
+ results.classList.remove('hidden');
+
+ results.innerHTML='';
+
+ status.textContent='Searching across available search engines...';
+
+ searchButton.disabled=true;
+
+ try{
+
+  const response=await fetch('/api/search?q='+encodeURIComponent(q),{
+
+   headers:{'Accept':'application/json'}
+
+  });
+
+  const data=await response.json();
+
+  if(!response.ok)throw Error(data.error||'Search request failed.');
+
+  if(id!==requestNumber)return;
+
+  const rows=Array.isArray(data.results)?data.results:[];
+
+  if(!rows.length){
+
+   status.textContent='No results found. Try another search.';
+
+   return;
+
+  }
+
+  status.textContent=rows.length+' results found.';
+
+  for(const item of rows){
+
+   const button=document.createElement('button');
+
+   button.type='button';
+
+   button.className='result';
+
+   const title=document.createElement('h3');
+
+   title.textContent=item.title||'Untitled result';
+
+   const url=document.createElement('small');
+
+   url.textContent=item.url||'';
+
+   const snippet=document.createElement('p');
+
+   snippet.textContent=item.snippet||'';
+
+   button.append(title,url,snippet);
+
+   button.addEventListener('click',()=>openPage(item.url));
+
+   results.append(button);
+
+  }
+
+ }catch(error){
+
+  if(id===requestNumber)status.textContent='Search error: '+error.message;
+
+ }finally{
+
+  if(id===requestNumber)searchButton.disabled=false;
+
+ }
+
+});
+
+document.getElementById('backButton').addEventListener('click',()=>{
+
+ browser.src='about:blank';
+
+ browserArea.classList.add('hidden');
+
+ results.classList.remove('hidden');
+
+ status.textContent='Back to search results.';
+
+});
+
+browser.addEventListener('load',()=>{
+
+ if(browser.src!=='about:blank')status.textContent='Page loaded.';
+
+});
+
+</script>
+
+</body>
+
+</html>
