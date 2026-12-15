@@ -139,28 +139,95 @@ async function go(req, res, u) {
 /* ---------- search endpoint (results are rendered inside the app) ---------- */
 const strip = s => decode(s.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
 
-async function search(q) {
-  if (SEARXNG_URL) {
-    const r = await fetch(`${SEARXNG_URL.replace(/\/$/, '')}/search?format=json&q=${encodeURIComponent(q)}`, { headers: { 'user-agent': UA } });
-    const j = await r.json();
-    return (j.results || []).slice(0, 20).map(x => ({ title: x.title, url: x.url, snippet: x.content || '' }));
-  }
-  const r = await fetch('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), { headers: { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9' } });
-  const html = await r.text();
-  const results = [];
+async function getText(url, opts = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(url, {
+      ...opts, signal: ctl.signal,
+      headers: { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9', ...(opts.headers || {}) },
+    });
+    return await r.text();
+  } finally { clearTimeout(timer); }
+}
+
+function ddgUrl(href) {
+  let url = decode(href);
+  const real = /[?&]uddg=([^&]+)/.exec(url);
+  if (real) url = decodeURIComponent(real[1]);
+  else if (url.startsWith('//')) url = 'https:' + url;
+  return /^https?:\/\//.test(url) ? url : null;
+}
+
+async function ddgHtml(q) {
+  const html = await getText('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q));
+  const out = [];
   const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>([\s\S]*?)(?=<a[^>]*class="result__a"|$)/g;
   let m;
-  while ((m = re.exec(html)) && results.length < 20) {
-    let url = decode(m[1]);
-    const real = /[?&]uddg=([^&]+)/.exec(url);
-    if (real) url = decodeURIComponent(real[1]);
-    else if (url.startsWith('//')) url = 'https:' + url;
-    if (!/^https?:\/\//.test(url)) continue;
+  while ((m = re.exec(html)) && out.length < 20) {
+    const url = ddgUrl(m[1]); if (!url) continue;
     const sn = /class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div|td)>/.exec(m[3]);
-    results.push({ title: strip(m[2]), url, snippet: sn ? strip(sn[1]) : '' });
+    out.push({ title: strip(m[2]), url, snippet: sn ? strip(sn[1]) : '' });
   }
-  if (!results.length) throw new Error('The search provider returned no results. It may be rate limiting; try again shortly.');
-  return results;
+  return out;
+}
+
+async function ddgLite(q) {
+  const html = await getText('https://lite.duckduckgo.com/lite/', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'q=' + encodeURIComponent(q),
+  });
+  const out = [];
+  const parts = html.split(/<a[^>]*class=['"]result-link['"]/).slice(1);
+  for (const p of parts) {
+    const h = /href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(p) || /^[^>]*>([\s\S]*?)<\/a>/.exec(p);
+    const hrefM = /href="([^"]+)"/.exec(p);
+    if (!hrefM) continue;
+    const url = ddgUrl(hrefM[1]); if (!url) continue;
+    const title = /<\/?[^>]*>([\s\S]*?)<\/a>/.exec(p.slice(p.indexOf('>') + 1));
+    const sn = /class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/.exec(p);
+    out.push({ title: strip(title ? title[1] : h ? h[2] : url), url, snippet: sn ? strip(sn[1]) : '' });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+async function bing(q) {
+  const html = await getText('https://www.bing.com/search?setlang=en&q=' + encodeURIComponent(q));
+  const out = [];
+  for (const block of html.split(/<li class="b_algo"/).slice(1)) {
+    const a = /<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    if (!a) continue;
+    let url = decode(a[1]);
+    const enc = /[?&]u=a1([^&]+)/.exec(url);
+    if (enc) { try { url = Buffer.from(enc[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); } catch {} }
+    if (!/^https?:\/\//.test(url)) continue;
+    const sn = /<p[^>]*>([\s\S]*?)<\/p>/.exec(block);
+    out.push({ title: strip(a[2]), url, snippet: sn ? strip(sn[1]) : '' });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+async function searxng(q) {
+  const j = JSON.parse(await getText(`${SEARXNG_URL.replace(/\/$/, '')}/search?format=json&q=${encodeURIComponent(q)}`));
+  return (j.results || []).slice(0, 20).map(x => ({ title: x.title, url: x.url, snippet: x.content || '' }));
+}
+
+async function search(q) {
+  const providers = [];
+  if (SEARXNG_URL) providers.push(['SearXNG', searxng]);
+  providers.push(['DuckDuckGo', ddgHtml], ['DuckDuckGo Lite', ddgLite], ['Bing', bing]);
+  const errors = [];
+  for (const [name, fn] of providers) {
+    try {
+      const r = await fn(q);
+      if (r.length) return r;
+      errors.push(`${name}: no results`);
+    } catch (e) {
+      errors.push(`${name}: ${e.name === 'AbortError' ? 'timed out' : (e.cause && e.cause.code) || e.message}`);
+    }
+  }
+  throw new Error('Search failed. ' + errors.join(' | '));
 }
 
 /* ---------- server ---------- */
