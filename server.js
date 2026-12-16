@@ -8,6 +8,8 @@
 //   PROXY_PORT    proxied pages, default PORT+1 (a separate origin from the app)
 //   PROXY_ORIGIN  e.g. https://p.example.com, if a reverse proxy serves proxied pages there
 //                 (it must pass the Host header through; both names can point at PORT)
+//   SINGLE_ORIGIN 1 = serve everything on one port (for hosts like Render). Weaker: scripts on
+//                 proxied sites can then reach the app and use your login.
 //   SEARXNG_URL   optional: your own SearXNG instance, tried first
 const http = require('http');
 const https = require('https');
@@ -22,6 +24,7 @@ const { pipeline } = require('stream');
 const PORT = Number(process.env.PORT) || 8080;
 const PROXY_PORT = Number(process.env.PROXY_PORT) || PORT + 1;
 const PROXY_ORIGIN = (process.env.PROXY_ORIGIN || '').replace(/\/$/, '');
+const SINGLE_ORIGIN = process.env.SINGLE_ORIGIN === '1';
 const PASSWORD = process.env.PASSWORD || '';
 const HOST = process.env.HOST || (PASSWORD ? '0.0.0.0' : '127.0.0.1');
 const SEARXNG_URL = process.env.SEARXNG_URL || '';
@@ -461,6 +464,7 @@ async function handle(req, res, proxied) {
     const session = authorize(req, res);
     if (!session) return;
     if (url.pathname === '/go') {
+      if (SINGLE_ORIGIN) return await go(req, res, url.searchParams.get('u') || '', session);
       let extra = '';
       if (PROXY_ORIGIN) {
         const t = crypto.randomBytes(16).toString('hex');
@@ -495,4 +499,4 @@ if (!PASSWORD && !/^(127\.|::1$|localhost$)/.test(HOST)) {
   process.exit(1);
 }
 http.createServer((req, res) => handle(req, res, isProxyHost(req))).listen(PORT, HOST, () => console.log(`Halo is running at http://localhost:${PORT}`));
-http.createServer((req, res) => handle(req, res, true)).listen(PROXY_PORT, HOST);
+if (!SINGLE_ORIGIN) http.createServer((req, res) => handle(req, res, true)).listen(PROXY_PORT, HOST);
