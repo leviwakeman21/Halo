@@ -252,6 +252,13 @@ form.addEventListener('submit',async event=>{
  const q=input.value.trim();
  if(!q)return;
  const id=++requestNumber;
+ // Looks like a web address: open it instead of searching.
+ if(/^(https?:\/\/\S+|([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([\/?#]\S*)?)$/i.test(q)){
+  searchButton.disabled=false;
+  results.innerHTML='';
+  openPage(/^https?:/i.test(q)?q:'https://'+q);
+  return;
+ }
  browserArea.classList.add('hidden');
  results.classList.remove('hidden');
  results.innerHTML='';
@@ -295,6 +302,11 @@ document.getElementById('backButton').addEventListener('click',()=>{
  browserArea.classList.add('hidden');
  results.classList.remove('hidden');
  status.textContent='Back to search results.';
+});
+// Proxied pages report where they are; keep the address label current.
+addEventListener('message',event=>{
+ if(event.source!==browser.contentWindow||typeof event.data?.pxNav!=='string')return;
+ try{document.getElementById('currentUrl').textContent=new URL(event.data.pxNav).hostname;}catch{}
 });
 browser.addEventListener('load',()=>{
  if(browser.src!=='about:blank')status.textContent='Page loaded.';
