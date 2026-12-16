@@ -1,7 +1,6 @@
-
 {
   "name": "halo-proxy",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Patched self-hosted web proxy with resilient multi-engine search and in-page browsing",
   "main": "server.js",
   "scripts": {
